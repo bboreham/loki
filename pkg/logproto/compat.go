@@ -54,7 +54,8 @@ var labelsZeroValue labels.Labels
 // FromLabelAdaptersToLabels converts a slice of [LabelAdapter] to
 // [labels.Labels].
 //
-// The resulting labels are always sorted.
+// The resulting labels are always sorted and never contain the same name twice.
+// If ls repeats a name, the last value for it wins.
 func FromLabelAdaptersToLabels(ls []LabelAdapter) labels.Labels {
 	// For consistency with encoding between label reprensentations, we return
 	// the zero value if ls is the zero value (nil).
@@ -81,7 +82,42 @@ func FromLabelAdaptersToLabels(ls []LabelAdapter) labels.Labels {
 
 	// Due to [labels.Labels] storing all labels as a single string, this call
 	// always allocates.
-	return builder.Labels()
+	lbls := builder.Labels()
+	if _, dup := lbls.HasDuplicateLabelNames(); dup {
+		// Rare. The sort above isn't stable, so go back to ls to keep the last value deterministically.
+		sorted := slices.Clone(ls)
+		slices.SortStableFunc(sorted, func(a, b LabelAdapter) int { return strings.Compare(a.Name, b.Name) })
+		builder.Reset()
+		for i, l := range sorted {
+			if i+1 < len(sorted) && sorted[i+1].Name == l.Name {
+				continue
+			}
+			builder.Add(l.Name, l.Value)
+		}
+		return builder.Labels()
+	}
+	return lbls
+}
+
+// DedupeSortedLabels returns lbs without repeated names, keeping the last value of each.
+// lbs must be sorted. If there are no repeated names it is returned unchanged.
+func DedupeSortedLabels(lbs labels.Labels) labels.Labels {
+	if _, dup := lbs.HasDuplicateLabelNames(); !dup {
+		return lbs
+	}
+	b := labels.NewScratchBuilder(lbs.Len())
+	var pending labels.Label
+	havePending := false
+	lbs.Range(func(l labels.Label) {
+		if havePending && pending.Name != l.Name {
+			b.Add(pending.Name, pending.Value)
+		}
+		pending, havePending = l, true
+	})
+	if havePending {
+		b.Add(pending.Name, pending.Value)
+	}
+	return b.Labels()
 }
 
 // FromLabelsToLabelAdapters casts labels.Labels to a slice of [LabelAdapter].

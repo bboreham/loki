@@ -375,7 +375,7 @@ func Test_parseDetectedFields(t *testing.T) {
 					duration = field
 				}
 
-				streamLbls.Add(
+				streamLbls.ResetAndAdd(
 					logql_log.ParsedLabel,
 					labels.FromStrings(field.Name, field.Value),
 				)
@@ -518,7 +518,7 @@ func Test_parseDetectedFields(t *testing.T) {
 					referer = field
 				}
 
-				nginxStreamLbls.Add(
+				nginxStreamLbls.ResetAndAdd(
 					logql_log.ParsedLabel,
 					labels.FromStrings(field.Name, field.Value),
 				)

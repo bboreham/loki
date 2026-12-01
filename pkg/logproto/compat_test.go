@@ -10,6 +10,7 @@ import (
 
 	jsoniter "github.com/json-iterator/go"
 	"github.com/prometheus/common/model"
+	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/model/timestamp"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
@@ -455,4 +456,26 @@ func BenchmarkMergeManySeriesResponses(b *testing.B) {
 		responses = append(responses, &SeriesResponse{Series: []SeriesIdentifier{{Labels: MustNewSeriesEntries(test, test)}}})
 	}
 	benchmarkMergeSeriesResponses(b, responses)
+}
+
+func TestFromLabelAdaptersToLabels_RepeatedNames(t *testing.T) {
+	got := FromLabelAdaptersToLabels([]LabelAdapter{
+		{Name: "b", Value: "1"}, {Name: "a", Value: "1"}, {Name: "b", Value: "2"},
+		{Name: "c", Value: "1"}, {Name: "b", Value: "3"}, {Name: "a", Value: "2"},
+	})
+	require.Equal(t, labels.FromStrings("a", "2", "b", "3", "c", "1"), got)
+	_, dup := got.HasDuplicateLabelNames()
+	require.False(t, dup)
+}
+
+func TestDedupeSortedLabels(t *testing.T) {
+	unique := labels.FromStrings("a", "1", "b", "2")
+	require.Equal(t, unique, DedupeSortedLabels(unique))
+	require.Equal(t, labels.EmptyLabels(), DedupeSortedLabels(labels.EmptyLabels()))
+	require.Equal(t,
+		labels.FromStrings("a", "2", "b", "3", "c", "1"),
+		DedupeSortedLabels(labels.New(
+			labels.Label{Name: "a", Value: "1"}, labels.Label{Name: "a", Value: "2"},
+			labels.Label{Name: "b", Value: "3"}, labels.Label{Name: "c", Value: "1"},
+		)))
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/prometheus/prometheus/model/labels"
 
 	"github.com/grafana/loki/v3/pkg/compression"
+	"github.com/grafana/loki/v3/pkg/logproto"
 	"github.com/grafana/loki/v3/pkg/util"
 	"github.com/grafana/loki/v3/pkg/util/labelpool"
 )
@@ -216,7 +217,10 @@ func (s *symbolizer) Lookup(syms symbols, buf *labels.ScratchBuilder) (labels.La
 		buf.Add(name, s.lookup(symbol.Value))
 	}
 
-	return buf.Labels(), nil
+	// Normalizing names can reorder them or make two of them the same, and chunks written before
+	// repeated names were dropped on ingest may hold some. Callers rely on sorted labels with unique names.
+	buf.Sort()
+	return logproto.DedupeSortedLabels(buf.Labels()), nil
 }
 
 func (s *symbolizer) lookup(idx uint32) string {

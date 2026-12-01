@@ -432,8 +432,8 @@ func (b *LabelsBuilder) Set(category LabelCategory, n, v string) *LabelsBuilder 
 // ResetAndAdd resets the builder and then adds the labels to it. If a label with the same name
 // already exists in the base labels, a suffix is added to the name.
 //
-// The base labels and lbs must be sorted by name. lbs may contain the same name more than once (structured metadata can),
-// in which case the last value wins.
+// The base labels and lbs must be sorted by name with no repeated names, as the labels.Labels
+// built from structured metadata are (see logproto.FromLabelAdaptersToLabels).
 // Because the builder has just been reset, nothing needs to be looked up among the labels added so far,
 // and the check for names that clash with the base labels is a merge of two sorted lists.
 // This makes the cost linear instead of quadratic in the number of labels.
@@ -450,14 +450,11 @@ func (b *LabelsBuilder) ResetAndAdd(category LabelCategory, lbs labels.Labels) *
 
 	var (
 		bi      int
-		prev    string
 		renamed = make([]string, 0, 4) // names changed to avoid the base labels, which may clash with a label added later.
 	)
 	b.add[category] = slices.Grow(b.add[category], lbs.Len())
 	lbs.Range(func(l labels.Label) {
 		name := l.Name
-		duplicate := name == prev // lbs is sorted, so a repeated name is adjacent
-		prev = name
 		for bi < len(base) && base[bi].Name < name {
 			bi++
 		}
@@ -481,8 +478,8 @@ func (b *LabelsBuilder) ResetAndAdd(category LabelCategory, lbs labels.Labels) *
 			return
 		}
 
-		if !duplicate && (len(renamed) == 0 || !slices.Contains(renamed, name)) {
-			// Nothing else has been added under this name, and it isn't a name we just created, so it can't clash.
+		if len(renamed) == 0 || !slices.Contains(renamed, name) {
+			// Names are unique and this isn't a name we just created, so it can't clash.
 			b.add[category] = append(b.add[category], labels.Label{Name: name, Value: l.Value})
 			if category == ParsedLabel {
 				b.parserKeyHints.RecordExtracted(name)

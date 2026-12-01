@@ -918,9 +918,6 @@ func TestLabelsBuilder_ResetAndAdd(t *testing.T) {
 		{name: "suffixed name is added first and base label is not duplicated", base: labels.FromStrings("a", "1"), category: StructuredMetadataLabel, add: labels.FromStrings("a"+DuplicateSuffix, "3", "b", "2")},
 		{name: "error labels", base: labels.FromStrings("a", "1", "z", "1"), category: StructuredMetadataLabel, add: labels.FromStrings("b", "2", logqlerr.ErrorLabel, "boom", logqlerr.ErrorDetailsLabel, "details", "c", "2")},
 		{name: "error labels in base", base: labels.FromStrings(logqlerr.ErrorLabel, "base", "a", "1"), category: StructuredMetadataLabel, add: labels.FromStrings(logqlerr.ErrorLabel, "boom", "b", "2")},
-		{name: "duplicate name keeps last value", base: labels.FromStrings("a", "1"), category: StructuredMetadataLabel, add: labels.New(labels.Label{Name: "b", Value: "1"}, labels.Label{Name: "b", Value: "2"}, labels.Label{Name: "c", Value: "1"})},
-		{name: "duplicate of base name", base: labels.FromStrings("a", "1"), category: StructuredMetadataLabel, add: labels.New(labels.Label{Name: "a", Value: "1"}, labels.Label{Name: "a", Value: "2"})},
-		{name: "duplicate parsed", base: labels.FromStrings("a", "1"), category: ParsedLabel, add: labels.New(labels.Label{Name: "b", Value: "1"}, labels.Label{Name: "b", Value: "2"})},
 		{name: "parsed category", base: labels.FromStrings("a", "1"), category: ParsedLabel, add: labels.FromStrings("a", "2", "b", "2")},
 		{name: "stream category", base: labels.FromStrings("a", "1"), category: StreamLabel, add: labels.FromStrings("a", "2", "b", "2")},
 		{name: "unicode and long names", base: labels.FromStrings("é", "1", "name_with_a_long_prefix_1", "1"), category: StructuredMetadataLabel, add: labels.FromStrings("name_with_a_long_prefix_1", "2", "name_with_a_long_prefix_2", "2", "é", "2")},
@@ -1014,17 +1011,17 @@ func BenchmarkStreamLineSampleExtractor_ProcessStructuredMetadata(b *testing.B) 
 func TestLabelsBuilder_ResetAndAdd_Random(t *testing.T) {
 	rnd := rand.New(rand.NewSource(1))
 	names := []string{"a", "a" + DuplicateSuffix, "b", "c", "c" + DuplicateSuffix, "d", "e", logqlerr.ErrorLabel, logqlerr.ErrorDetailsLabel, logqlerr.ErrorLabel + DuplicateSuffix}
-	pick := func(maxRepeat int) labels.Labels {
+	pick := func() labels.Labels {
 		var ls []labels.Label
 		for _, n := range names {
-			for range rnd.Intn(maxRepeat + 1) {
+			if rnd.Intn(2) == 0 {
 				ls = append(ls, labels.Label{Name: n, Value: fmt.Sprint(rnd.Intn(100))})
 			}
 		}
 		return labels.New(ls...)
 	}
 	for i := 0; i < 2000; i++ {
-		base, add := pick(1), pick(2) // only the added labels may repeat a name
+		base, add := pick(), pick()
 		category := LabelCategory(rnd.Intn(numValidCategories))
 		a := NewBaseLabelsBuilder().ForLabels(base, labels.StableHash(base))
 		b := NewBaseLabelsBuilder().ForLabels(base, labels.StableHash(base))

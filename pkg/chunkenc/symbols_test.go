@@ -197,6 +197,26 @@ func TestSymbolizerLabelNormalization(t *testing.T) {
 			},
 			description: "only normalize when string is used as a name, not as a value",
 		},
+		{
+			name: "normalization reorders names",
+			labelsToAdd: []labels.Labels{
+				labels.FromStrings("a-z", "1", "a_b", "2"),
+			},
+			expectedLabels: []labels.Labels{
+				labels.FromStrings("a_b", "2", "a_z", "1"),
+			},
+			description: "normalized names must come back sorted",
+		},
+		{
+			name: "normalization makes names collide",
+			labelsToAdd: []labels.Labels{
+				labels.FromStrings("foo-bar", "value1", "foo_bar", "value2", "zzz", "z"),
+			},
+			expectedLabels: []labels.Labels{
+				labels.FromStrings("foo_bar", "value2", "zzz", "z"),
+			},
+			description: "names that normalize to the same name are reduced to one, so the result has no repeated names",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Test direct addition
