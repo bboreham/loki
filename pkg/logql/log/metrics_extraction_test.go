@@ -650,7 +650,7 @@ func (p *stubStreamExtractor) Process(
 	structuredMetadata labels.Labels,
 ) (ExtractedSample, bool) {
 	builder := NewBaseLabelsBuilder().ForLabels(labels.FromStrings("foo", "bar"), 0)
-	builder.Add(StructuredMetadataLabel, structuredMetadata)
+	builder.ResetAndAdd(StructuredMetadataLabel, structuredMetadata)
 	return ExtractedSample{Value: 1.0, Labels: builder.LabelsResult()}, true
 }
 
@@ -660,7 +660,7 @@ func (p *stubStreamExtractor) ProcessString(
 	structuredMetadata labels.Labels,
 ) (ExtractedSample, bool) {
 	builder := NewBaseLabelsBuilder().ForLabels(labels.FromStrings("foo", "bar"), 0)
-	builder.Add(StructuredMetadataLabel, structuredMetadata)
+	builder.ResetAndAdd(StructuredMetadataLabel, structuredMetadata)
 	return ExtractedSample{Value: 1.0, Labels: builder.LabelsResult()}, true
 }
 

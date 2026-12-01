@@ -187,8 +187,7 @@ func (l *streamLineSampleExtractor) ReferencedStructuredMetadata() bool {
 }
 
 func (l *streamLineSampleExtractor) Process(ts int64, line UnsafeBytes, structuredMetadata labels.Labels) (ExtractedSample, bool) {
-	l.builder.Reset()
-	l.builder.Add(StructuredMetadataLabel, structuredMetadata)
+	l.builder.ResetAndAdd(StructuredMetadataLabel, structuredMetadata)
 
 	// short circuit.
 	if l.Stage == NoopStage {
@@ -226,8 +225,7 @@ type noopConstantLabelStreamExtractor struct {
 func (e *noopConstantLabelStreamExtractor) Process(_ int64, line UnsafeBytes, structuredMetadata labels.Labels) (ExtractedSample, bool) {
 	groupedLabels := e.groupedLabels
 	if structuredMetadataHasError(structuredMetadata) {
-		e.builder.Reset()
-		e.builder.Add(StructuredMetadataLabel, structuredMetadata)
+		e.builder.ResetAndAdd(StructuredMetadataLabel, structuredMetadata)
 		groupedLabels = e.builder.GroupedLabels()
 	}
 	return ExtractedSample{Value: e.line(line), Labels: groupedLabels}, true
@@ -265,13 +263,14 @@ type filteredConstantLabelStreamExtractor struct {
 func (e *filteredConstantLabelStreamExtractor) Process(ts int64, line UnsafeBytes, structuredMetadata labels.Labels) (ExtractedSample, bool) {
 	// The base builder is shared among extractors for different log streams, so we have to Reset
 	// it each time, right before using it.
-	e.builder.Reset()
 
 	// We add structured metadata only for an errored line, so GroupedLabels below can surface
 	// __error__ in the output. The stage still never reads it, errored or not.
 	hasError := structuredMetadataHasError(structuredMetadata)
 	if hasError {
-		e.builder.Add(StructuredMetadataLabel, structuredMetadata)
+		e.builder.ResetAndAdd(StructuredMetadataLabel, structuredMetadata)
+	} else {
+		e.builder.Reset()
 	}
 
 	out, ok := e.stage.Process(ts, line, e.builder)
@@ -375,8 +374,7 @@ func (l *labelSampleExtractor) ForStream(labels labels.Labels) StreamSampleExtra
 
 func (l *streamLabelSampleExtractor) Process(ts int64, line UnsafeBytes, structuredMetadata labels.Labels) (ExtractedSample, bool) {
 	// Apply the pipeline first.
-	l.builder.Reset()
-	l.builder.Add(StructuredMetadataLabel, structuredMetadata)
+	l.builder.ResetAndAdd(StructuredMetadataLabel, structuredMetadata)
 	line, ok := l.preStage.Process(ts, line, l.builder)
 	if !ok {
 		return ExtractedSample{}, false
@@ -467,8 +465,7 @@ func (d *distinctValueSampleExtractor) ReferencedStructuredMetadata() bool {
 }
 
 func (d *streamDistinctValueSampleExtractor) Process(ts int64, line UnsafeBytes, structuredMetadata labels.Labels) (ExtractedSample, bool) {
-	d.builder.Reset()
-	d.builder.Add(StructuredMetadataLabel, structuredMetadata)
+	d.builder.ResetAndAdd(StructuredMetadataLabel, structuredMetadata)
 	_, ok := d.preStage.Process(ts, line, d.builder)
 	if !ok {
 		return ExtractedSample{}, false

@@ -191,8 +191,7 @@ func (n noopStreamPipeline) ReferencedStructuredMetadata() bool {
 }
 
 func (n noopStreamPipeline) Process(_ int64, line UnsafeBytes, structuredMetadata labels.Labels) (UnsafeBytes, LabelsResult, bool) {
-	n.builder.Reset()
-	n.builder.Add(StructuredMetadataLabel, structuredMetadata)
+	n.builder.ResetAndAdd(StructuredMetadataLabel, structuredMetadata)
 	return line, n.builder.LabelsResult(), true
 }
 
@@ -336,9 +335,7 @@ func (p *streamPipeline) ReferencedStructuredMetadata() bool {
 
 func (p *streamPipeline) Process(ts int64, line UnsafeBytes, structuredMetadata labels.Labels) (UnsafeBytes, LabelsResult, bool) {
 	var ok bool
-	p.builder.Reset()
-
-	p.builder.Add(StructuredMetadataLabel, structuredMetadata)
+	p.builder.ResetAndAdd(StructuredMetadataLabel, structuredMetadata)
 
 	for _, s := range p.stages {
 		line, ok = s.Process(ts, line, p.builder)

@@ -1,7 +1,6 @@
 package log
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -133,6 +132,9 @@ type BaseLabelsBuilder struct {
 	without, noLabels            bool
 	referencedStructuredMetadata bool
 	jsonPaths                    map[string][]string // Maps label names to their original JSON paths
+
+	// baseScratch is reused by ResetAndAdd to hold a copy of the base labels.
+	baseScratch []labels.Label
 
 	resultCache map[uint64]LabelsResult
 	*hasher
@@ -427,16 +429,44 @@ func (b *LabelsBuilder) Set(category LabelCategory, n, v string) *LabelsBuilder 
 	return b
 }
 
-// Add the labels to the builder. If a label with the same name
+// ResetAndAdd resets the builder and then adds the labels to it. If a label with the same name
 // already exists in the base labels, a suffix is added to the name.
-func (b *LabelsBuilder) Add(category LabelCategory, lbs labels.Labels) *LabelsBuilder {
+//
+// The base labels and lbs must be sorted by name. lbs may contain the same name more than once (structured metadata can),
+// in which case the last value wins.
+// Because the builder has just been reset, nothing needs to be looked up among the labels added so far,
+// and the check for names that clash with the base labels is a merge of two sorted lists.
+// This makes the cost linear instead of quadratic in the number of labels.
+func (b *LabelsBuilder) ResetAndAdd(category LabelCategory, lbs labels.Labels) *LabelsBuilder {
+	b.Reset()
+	if lbs.IsEmpty() {
+		return b
+	}
+
+	// Copy the base labels into a slice we can walk in step with lbs.
+	base := b.baseScratch[:0]
+	b.base.Range(func(l labels.Label) { base = append(base, l) })
+	b.baseScratch = base
+
+	var (
+		bi      int
+		prev    string
+		renamed = make([]string, 0, 4) // names changed to avoid the base labels, which may clash with a label added later.
+	)
+	b.add[category] = slices.Grow(b.add[category], lbs.Len())
 	lbs.Range(func(l labels.Label) {
 		name := l.Name
-		if b.BaseHas(name) {
-			name = fmt.Sprintf("%s%s", name, DuplicateSuffix)
+		duplicate := name == prev // lbs is sorted, so a repeated name is adjacent
+		prev = name
+		for bi < len(base) && base[bi].Name < name {
+			bi++
+		}
+		if bi < len(base) && base[bi].Name == name {
+			name += DuplicateSuffix
+			renamed = append(renamed, name)
 
 			// The renamed label can itself already be taken (e.g. by a stream label of that
-			// exact name): in such case, we preserve the already existing one and the this value
+			// exact name): in such case, we preserve the already existing one and this value
 			// gets dropped.
 			if _, _, ok := b.getWithCategory(name); ok {
 				return
@@ -446,13 +476,19 @@ func (b *LabelsBuilder) Add(category LabelCategory, lbs labels.Labels) *LabelsBu
 		if name == logqlerr.ErrorLabel {
 			b.err = l.Value
 			return
-		}
-
-		if name == logqlerr.ErrorDetailsLabel {
+		} else if name == logqlerr.ErrorDetailsLabel {
 			b.errDetails = l.Value
 			return
 		}
 
+		if !duplicate && (len(renamed) == 0 || !slices.Contains(renamed, name)) {
+			// Nothing else has been added under this name, and it isn't a name we just created, so it can't clash.
+			b.add[category] = append(b.add[category], labels.Label{Name: name, Value: l.Value})
+			if category == ParsedLabel {
+				b.parserKeyHints.RecordExtracted(name)
+			}
+			return
+		}
 		b.Set(category, name, l.Value)
 	})
 	return b

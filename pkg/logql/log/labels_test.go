@@ -3,6 +3,7 @@ package log
 import (
 	"errors"
 	"fmt"
+	"math/rand"
 	"slices"
 	"strings"
 	"testing"
@@ -103,10 +104,9 @@ func TestLabelsBuilder_LabelsError(t *testing.T) {
 func TestLabelsBuilder_LabelsErrorFromAdd(t *testing.T) {
 	lbs := labels.FromStrings("already", "in")
 	b := NewBaseLabelsBuilder().ForLabels(lbs, labels.StableHash(lbs))
-	b.Reset()
 
 	// This works for any category
-	b.Add(StructuredMetadataLabel, labels.FromStrings(logqlerr.ErrorLabel, "test error", logqlerr.ErrorDetailsLabel, "test details"))
+	b.ResetAndAdd(StructuredMetadataLabel, labels.FromStrings(logqlerr.ErrorLabel, "test error", logqlerr.ErrorDetailsLabel, "test details"))
 	lbsWithErr := b.LabelsResult()
 
 	expectedLbs := labels.FromStrings(
@@ -833,8 +833,7 @@ func BenchmarkLabelsBuilder_Add(b *testing.B) {
 			b.ReportAllocs()
 
 			for i := 0; i < b.N; i++ {
-				builder.Reset()
-				builder.Add(StructuredMetadataLabel, newLabels)
+				builder.ResetAndAdd(StructuredMetadataLabel, newLabels)
 			}
 		})
 	}
@@ -858,4 +857,181 @@ func collidingLabelPair(t *testing.T) (labels.Labels, labels.Labels) {
 	require.NotEqual(t, a.String(), b.String())
 	require.Equal(t, labels.StableHash(a), labels.StableHash(b), "collision fixture no longer collides on StableHash")
 	return a, b
+}
+
+// referenceResetAndAdd is the straightforward implementation that ResetAndAdd optimises: reset, then
+// add each label in turn, checking for clashes with the base labels and with those added so far.
+func referenceResetAndAdd(b *LabelsBuilder, category LabelCategory, lbs labels.Labels) {
+	b.Reset()
+	lbs.Range(func(l labels.Label) {
+		name := l.Name
+		if b.BaseHas(name) {
+			name += DuplicateSuffix
+			if _, _, ok := b.getWithCategory(name); ok {
+				return
+			}
+		}
+		if name == logqlerr.ErrorLabel {
+			b.err = l.Value
+			return
+		}
+		if name == logqlerr.ErrorDetailsLabel {
+			b.errDetails = l.Value
+			return
+		}
+		b.Set(category, name, l.Value)
+	})
+}
+
+// resetAndAddVariants are the equivalent ways of starting a line from structured metadata.
+// Each must leave the builder in an identical state.
+var resetAndAddVariants = []struct {
+	name string
+	fn   func(b *LabelsBuilder, category LabelCategory, lbs labels.Labels)
+}{
+	{"reference", func(b *LabelsBuilder, category LabelCategory, lbs labels.Labels) {
+		b.Reset()
+		referenceResetAndAdd(b, category, lbs)
+	}},
+	{"ResetAndAdd", func(b *LabelsBuilder, category LabelCategory, lbs labels.Labels) {
+		b.ResetAndAdd(category, lbs)
+	}},
+}
+
+func TestLabelsBuilder_ResetAndAdd(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		base     labels.Labels
+		category LabelCategory
+		add      labels.Labels
+	}{
+		{name: "nothing to add", base: labels.FromStrings("a", "1"), category: StructuredMetadataLabel, add: labels.EmptyLabels()},
+		{name: "empty base", base: labels.EmptyLabels(), category: StructuredMetadataLabel, add: labels.FromStrings("a", "1", "b", "2")},
+		{name: "disjoint", base: labels.FromStrings("b", "1", "d", "1"), category: StructuredMetadataLabel, add: labels.FromStrings("a", "2", "c", "2", "e", "2")},
+		{name: "add all before base", base: labels.FromStrings("x", "1", "y", "1"), category: StructuredMetadataLabel, add: labels.FromStrings("a", "2", "b", "2")},
+		{name: "add all after base", base: labels.FromStrings("a", "1", "b", "1"), category: StructuredMetadataLabel, add: labels.FromStrings("x", "2", "y", "2")},
+		{name: "duplicate of base gets suffix", base: labels.FromStrings("a", "1", "b", "1", "c", "1"), category: StructuredMetadataLabel, add: labels.FromStrings("a", "2", "b", "2", "d", "2")},
+		{name: "duplicate last", base: labels.FromStrings("a", "1", "z", "1"), category: StructuredMetadataLabel, add: labels.FromStrings("b", "2", "z", "2")},
+		{name: "all duplicates", base: labels.FromStrings("a", "1", "b", "1"), category: StructuredMetadataLabel, add: labels.FromStrings("a", "2", "b", "2")},
+		{name: "suffixed name is a base label", base: labels.FromStrings("a", "1", "a"+DuplicateSuffix, "1"), category: StructuredMetadataLabel, add: labels.FromStrings("a", "2", "b", "2")},
+		{name: "suffixed name is also added", base: labels.FromStrings("a", "1"), category: StructuredMetadataLabel, add: labels.FromStrings("a", "2", "a"+DuplicateSuffix, "3")},
+		{name: "suffixed name is added first and base label is not duplicated", base: labels.FromStrings("a", "1"), category: StructuredMetadataLabel, add: labels.FromStrings("a"+DuplicateSuffix, "3", "b", "2")},
+		{name: "error labels", base: labels.FromStrings("a", "1", "z", "1"), category: StructuredMetadataLabel, add: labels.FromStrings("b", "2", logqlerr.ErrorLabel, "boom", logqlerr.ErrorDetailsLabel, "details", "c", "2")},
+		{name: "error labels in base", base: labels.FromStrings(logqlerr.ErrorLabel, "base", "a", "1"), category: StructuredMetadataLabel, add: labels.FromStrings(logqlerr.ErrorLabel, "boom", "b", "2")},
+		{name: "duplicate name keeps last value", base: labels.FromStrings("a", "1"), category: StructuredMetadataLabel, add: labels.New(labels.Label{Name: "b", Value: "1"}, labels.Label{Name: "b", Value: "2"}, labels.Label{Name: "c", Value: "1"})},
+		{name: "duplicate of base name", base: labels.FromStrings("a", "1"), category: StructuredMetadataLabel, add: labels.New(labels.Label{Name: "a", Value: "1"}, labels.Label{Name: "a", Value: "2"})},
+		{name: "duplicate parsed", base: labels.FromStrings("a", "1"), category: ParsedLabel, add: labels.New(labels.Label{Name: "b", Value: "1"}, labels.Label{Name: "b", Value: "2"})},
+		{name: "parsed category", base: labels.FromStrings("a", "1"), category: ParsedLabel, add: labels.FromStrings("a", "2", "b", "2")},
+		{name: "stream category", base: labels.FromStrings("a", "1"), category: StreamLabel, add: labels.FromStrings("a", "2", "b", "2")},
+		{name: "unicode and long names", base: labels.FromStrings("é", "1", "name_with_a_long_prefix_1", "1"), category: StructuredMetadataLabel, add: labels.FromStrings("name_with_a_long_prefix_1", "2", "name_with_a_long_prefix_2", "2", "é", "2")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var results []LabelsResult
+			for _, v := range resetAndAddVariants {
+				b := NewBaseLabelsBuilder().ForLabels(tc.base, labels.StableHash(tc.base))
+				// leave junk behind to be reset
+				b.Set(ParsedLabel, "junk", "junk")
+				b.Del("a")
+				b.SetErr("junk", errors.New("junk"))
+
+				v.fn(b, tc.category, tc.add)
+				results = append(results, b.LabelsResult())
+				require.Equal(t, results[0].Labels(), results[len(results)-1].Labels(), v.name)
+				require.Equal(t, results[0].Stream(), results[len(results)-1].Stream(), v.name)
+				require.Equal(t, results[0].StructuredMetadata(), results[len(results)-1].StructuredMetadata(), v.name)
+				require.Equal(t, results[0].Parsed(), results[len(results)-1].Parsed(), v.name)
+				require.Equal(t, results[0].Hash(), results[len(results)-1].Hash(), v.name)
+			}
+		})
+	}
+}
+
+// TestLabelsBuilder_ResetAndAdd_Expected pins down the output of the baseline behaviour.
+func TestLabelsBuilder_ResetAndAdd_Expected(t *testing.T) {
+	base := labels.FromStrings("a", "1", "c", "1", "e", "1")
+	add := labels.FromStrings("a", "2", "b", "2", "c", "2", "d", "2", logqlerr.ErrorLabel, "boom")
+	for _, v := range resetAndAddVariants {
+		t.Run(v.name, func(t *testing.T) {
+			b := NewBaseLabelsBuilder().ForLabels(base, labels.StableHash(base))
+			b.Set(ParsedLabel, "junk", "junk")
+			v.fn(b, StructuredMetadataLabel, add)
+
+			require.Equal(t, "boom", b.GetErr())
+			require.Equal(t, labels.FromStrings(
+				logqlerr.ErrorLabel, "boom",
+				"a", "1", "a"+DuplicateSuffix, "2",
+				"b", "2",
+				"c", "1", "c"+DuplicateSuffix, "2",
+				"d", "2",
+				"e", "1",
+			), b.LabelsResult().Labels())
+			require.Equal(t, labels.FromStrings("a"+DuplicateSuffix, "2", "b", "2", "c"+DuplicateSuffix, "2", "d", "2"), b.LabelsResult().StructuredMetadata())
+			_, ok := b.Get("junk")
+			require.False(t, ok)
+		})
+	}
+}
+
+// BenchmarkStreamLineSampleExtractor_Process_StructuredMetadata measures a realistic
+// metric query on a stream with many stream labels and structured metadata labels,
+// where the work of starting each line from the structured metadata dominates.
+func BenchmarkStreamLineSampleExtractor_ProcessStructuredMetadata(b *testing.B) {
+	for _, tc := range []struct{ stream, metadata int }{{5, 4}, {10, 10}, {15, 30}, {30, 100}} {
+		b.Run(fmt.Sprintf("stream=%d/metadata=%d", tc.stream, tc.metadata), func(b *testing.B) {
+			// Interleave names so that the sorted order of the two sets is mixed, and make
+			// every tenth structured metadata name collide with a stream label.
+			sb := labels.NewScratchBuilder(tc.stream)
+			for i := 0; i < tc.stream; i++ {
+				sb.Add(fmt.Sprintf("label_%03d", i*3), fmt.Sprintf("stream-value-%d", i))
+			}
+			sb.Sort()
+			baseLabels := sb.Labels()
+
+			mb := labels.NewScratchBuilder(tc.metadata)
+			for i := 0; i < tc.metadata; i++ {
+				n := i*3 + 1
+				if i%10 == 9 {
+					n = (i / 10 % tc.stream) * 3 // duplicate of a stream label
+				}
+				mb.Add(fmt.Sprintf("label_%03d", n), fmt.Sprintf("metadata-value-%d", i))
+			}
+			mb.Sort()
+			structuredMeta := mb.Labels()
+
+			line := UnsafeBytes{UnsafeData: []byte(`{"timestamp":"2024-01-01T00:00:00Z","level":"info","message":"test message","duration_ms":150}`)}
+			ex, err := NewLineSampleExtractor(CountExtractor, []Stage{NewJSONParser(false)}, []string{"level"}, false, false)
+			require.NoError(b, err)
+			streamEx := ex.ForStream(baseLabels)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				_, _ = streamEx.Process(1, line, structuredMeta)
+			}
+		})
+	}
+}
+
+func TestLabelsBuilder_ResetAndAdd_Random(t *testing.T) {
+	rnd := rand.New(rand.NewSource(1))
+	names := []string{"a", "a" + DuplicateSuffix, "b", "c", "c" + DuplicateSuffix, "d", "e", logqlerr.ErrorLabel, logqlerr.ErrorDetailsLabel, logqlerr.ErrorLabel + DuplicateSuffix}
+	pick := func(maxRepeat int) labels.Labels {
+		var ls []labels.Label
+		for _, n := range names {
+			for range rnd.Intn(maxRepeat + 1) {
+				ls = append(ls, labels.Label{Name: n, Value: fmt.Sprint(rnd.Intn(100))})
+			}
+		}
+		return labels.New(ls...)
+	}
+	for i := 0; i < 2000; i++ {
+		base, add := pick(1), pick(2) // only the added labels may repeat a name
+		category := LabelCategory(rnd.Intn(numValidCategories))
+		a := NewBaseLabelsBuilder().ForLabels(base, labels.StableHash(base))
+		b := NewBaseLabelsBuilder().ForLabels(base, labels.StableHash(base))
+		referenceResetAndAdd(a, category, add)
+		b.ResetAndAdd(category, add)
+		require.Equal(t, a.add, b.add, "base=%s add=%s category=%d", base, add, category)
+		require.Equal(t, a.err, b.err)
+		require.Equal(t, a.errDetails, b.errDetails)
+	}
 }

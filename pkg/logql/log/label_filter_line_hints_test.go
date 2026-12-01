@@ -126,7 +126,7 @@ func shouldParseLine(t *testing.T, query string, stream, metadata labels.Labels,
 	stages := stagesFor(t, query)
 	hints := log.NewLabelFilterHints(stages)
 	lb := log.NewBaseLabelsBuilder().ForLabels(stream, stream.Hash())
-	lb.Add(log.StructuredMetadataLabel, metadata)
+	lb.ResetAndAdd(log.StructuredMetadataLabel, metadata)
 
 	l := log.UnsafeBytes{UnsafeData: []byte(line)}
 	for _, s := range stages {
